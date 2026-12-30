@@ -17,7 +17,7 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Portable:** Extract the ZIP to a folder and run `Spec.exe`. No setup is required.
 
 The [latest release](https://github.com/rusty-win-tools/Spec/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt`.
 
 ## Bring in one image
 
@@ -42,6 +42,25 @@ Click twice or left-drag from **A** to **B**. **Next pin** lets you replace eith
 Spec does not upload, log or auto-save images, poll the clipboard, register global shortcuts or run a background capture service. Opening a new image replaces the workspace; **Clear** releases the current image and pins. Copies go to the Windows clipboard, which may have history or sync enabled. Windows file dialogs may remember paths.
 
 Images use 8-bit sRGB assumptions; transparency is composited over white. No ICC/HDR correction or animated playback. GDI capture may omit the pointer, protected content and hardware overlays. Prefer a lossless PNG for precise color work. Limits: 128 MiB per file, 16,384 pixels per side and 33,554,432 pixels total, subject to decoder/memory limits.
+
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
+
+From Hub or a shortcut, `Spec.exe --handoff "C:\Example\input"` routes local
+paths through the same import flow at startup. Use supported input types only.
 
 ## Build and test
 
