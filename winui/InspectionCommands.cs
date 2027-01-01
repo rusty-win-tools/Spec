@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(input, help);
         slider.ValueChanged += (_, e) => input.Value = e.NewValue;
         input.ValueChanged += (_, e) => { if (double.IsFinite(e.NewValue)) slider.Value = e.NewValue; };
-        return Row(input, slider, new Border());
+        return RustyUi.Cells((input, 1), (slider, 1.4));
     }
 
     private void WireViewport()

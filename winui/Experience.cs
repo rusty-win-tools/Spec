@@ -27,7 +27,7 @@ public sealed partial class MainWindow
 
     private readonly JsonSerializerOptions options = new() { PropertyNameCaseInsensitive = true };
     private readonly Grid workspace = new() { ColumnSpacing = 12 };
-    private readonly Grid viewport = new() { Background = new SolidColorBrush(Colors.DarkSlateGray) };
+    private readonly Grid viewport = new() { Background = new SolidColorBrush(Colors.Transparent) };
     private readonly Canvas tiles = new() { IsHitTestVisible = false };
     private readonly ContentControl canvasFocus = new()
     {
@@ -35,15 +35,13 @@ public sealed partial class MainWindow
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
     private readonly Canvas guides = new() { IsHitTestVisible = false }, loupe = new() { Width = 84, Height = 84 };
-    private readonly StackPanel analysis = new() { Spacing = 9 }, rulerOptions = new(), edgeOptions = new() { Spacing = 8 };
+    private readonly StackPanel analysis = new() { Spacing = 8 }, rulerOptions = new(), edgeOptions = new() { Spacing = 8 };
+    private readonly ScrollViewer inspector = new();
     private readonly ProgressRing spinner = new() { Height = 40, Width = 40, IsHitTestVisible = false };
-    private readonly TextBlock summary = Caption("No image • Open a file or paste a bitmap"), zoom = Caption("100%"), hover = Caption("Hover over a pixel");
-    private readonly TextBlock empty = new()
-    {
-        Text = "Open or paste a picture\nPNG • JPEG • BMP • WebP", TextAlignment = TextAlignment.Center,
-        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        Foreground = new SolidColorBrush(Colors.White), TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false
-    };
+    private readonly TextBlock summary = RustyUi.Cell("Open image (Ctrl+O)  •  Capture monitor (Ctrl+Shift+S)", muted: true);
+    private readonly TextBlock zoom = RustyUi.Cell("—", true), hover = Hint("Hover over a pixel");
+    private readonly Border empty = RustyUi.Empty("\uE91B", "Drop an image here",
+        "Open a PNG, JPEG, BMP or WebP, paste a bitmap, or capture a monitor.");
     private readonly ToggleButton pan = new() { Content = "Pan" }, grid = new() { Content = "Grid", IsChecked = true };
     private readonly ComboBox next = new() { ItemsSource = new[] { "Pin A", "Pin B" }, SelectedIndex = 0 };
     private readonly ComboBox direction = new() { Header = "Scan axis", ItemsSource = new[] { "Auto", "Vertical", "Horizontal" }, SelectedIndex = 0 };
@@ -55,7 +53,7 @@ public sealed partial class MainWindow
     private Results? result;
     private int[]? a, b, first, hovered;
     private int[]? LastPin => next.SelectedIndex == 1 ? a ?? b : b ?? a;
-    private int tool, frameRevision, readRevision, sampleRevision;
+    private int tool, frameRevision, readRevision, sampleRevision, inspectedDpi;
     private bool loading, rendering, sampling, panning, inspecting, fitting = true;
     private uint? pointer;
     private double scale = 1, ox, oy, startX, startY;
@@ -64,7 +62,7 @@ public sealed partial class MainWindow
 
     private static NumberBox Number(string title, double value, double min, double max) => new()
     {
-        Header = title, Value = value, Minimum = min, Maximum = max, Width = 110,
+        Header = title, Value = value, Minimum = min, Maximum = max, MinWidth = 0,
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
     };
 
@@ -72,11 +70,11 @@ public sealed partial class MainWindow
         ? (int)Math.Round(box.Value) : throw new InvalidOperationException($"Enter {box.Header}.");
 
     private static TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
-    private static StackPanel Strip(params UIElement[] elements)
+    private static TextBlock Hint(string text)
     {
-        var bar = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
-        foreach (var element in elements) bar.Children.Add(element);
-        return bar;
+        var note = Caption(text);
+        note.TextWrapping = TextWrapping.Wrap;
+        return note;
     }
 
     private static Button Click(string text, Action action)
@@ -94,19 +92,36 @@ public sealed partial class MainWindow
         AddAccelerator(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
             async () => await GuardAsync(CaptureMonitor));
         workspace.ColumnDefinitions.Add(new());
-        workspace.ColumnDefinitions.Add(new() { Width = new GridLength(302) });
+        workspace.ColumnDefinitions.Add(new() { Width = new GridLength(336) });
+        workspace.RowDefinitions.Add(new());
+        workspace.RowDefinitions.Add(new() { Height = new GridLength(0) });
         var canvas = new Grid { RowSpacing = 10 };
         canvas.RowDefinitions.Add(new() { Height = GridLength.Auto });
         canvas.RowDefinitions.Add(new());
         canvas.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        zoom.VerticalAlignment = VerticalAlignment.Center;
-        var tools = Strip(Click("Fit", Fit), Click("1:1", () => Zoom(1 / Root.XamlRoot.RasterizationScale, Center)),
-            Click("−", () => Zoom(scale / 2, Center)), zoom, Click("+", () => Zoom(scale * 2, Center)), pan, grid);
-        canvas.Children.Add(new ScrollViewer
+        var zoomOut = IconButton("\uE71F", "Zoom out (−)");
+        var zoomIn = IconButton("\uE710", "Zoom in (+)");
+        zoomOut.Click += (_, _) => Zoom(scale / 2, Center);
+        zoomIn.Click += (_, _) => Zoom(scale * 2, Center);
+        zoom.MinWidth = 56;
+        zoom.TextAlignment = TextAlignment.Center;
+        var zoomGroup = new StackPanel
         {
-            Content = tools, HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Disabled
-        });
+            Orientation = Orientation.Horizontal, Spacing = 3,
+            Children = { zoomOut, zoom, zoomIn }
+        };
+        var actual = Click("1:1", () => Zoom(1 / Root.XamlRoot.RasterizationScale, Center));
+        var fit = Click("Fit", Fit);
+        ToolTipService.SetToolTip(actual, "One image pixel per display pixel (1)");
+        ToolTipService.SetToolTip(fit, "Fit the whole image (F)");
+        ToolTipService.SetToolTip(pan, "Drag to pan, or hold the right mouse button");
+        ToolTipService.SetToolTip(grid, "Show pixel boundaries at high zoom");
+        canvas.Children.Add(RustyUi.Toolbar(fit, actual, zoomGroup, pan, grid));
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        empty.VerticalAlignment = VerticalAlignment.Center;
+        empty.IsHitTestVisible = false;
+        empty.MaxWidth = 348;
+        empty.Margin = new(16);
         viewport.Children.Add(tiles);
         viewport.Children.Add(guides);
         viewport.Children.Add(empty);
@@ -131,7 +146,9 @@ public sealed partial class MainWindow
             if (fitting) Fit(); else RefreshFrame();
         };
         grid.Click += (_, _) => Overlay();
-        canvasFocus.Content = viewport;
+        var sheet = RustyUi.Inset(viewport);
+        sheet.Padding = new(0);
+        canvasFocus.Content = sheet;
         Grid.SetRow(canvasFocus, 1);
         canvas.Children.Add(canvasFocus);
         Grid.SetRow(summary, 2);
@@ -140,28 +157,51 @@ public sealed partial class MainWindow
 
         AutomationProperties.SetName(next, "Next pin");
         next.SelectionChanged += (_, _) => Coordinates();
-        hover.TextWrapping = TextWrapping.Wrap;
-        hover.MaxWidth = 146;
         hover.VerticalAlignment = VerticalAlignment.Center;
+        hover.IsTextSelectionEnabled = true;
+        AutomationProperties.SetName(loupe, "Magnified pixel neighborhood");
+        var sample = RustyUi.Cells((loupe, 1), (hover, 2));
+        sample.ColumnDefinitions[0].Width = GridLength.Auto;
+        var set = ActionButton("Set pin", SetPin, true);
+        var reset = Click("Reset pins", Reset);
+        ToolTipService.SetToolTip(reset, "Clear both pins (Esc)");
+        direction.HorizontalAlignment = HorizontalAlignment.Stretch;
         ToolTipService.SetToolTip(dpi, "Source DPI: 96 at 100%, 120 at 125%, 144 at 150%, 192 at 200%.");
-        rulerOptions.Children.Add(Tune(tolerance, "Maximum per-channel difference from A"));
-        rulerOptions.Children.Add(ActionButton("Recalculate", Inspect));
+        var recalculate = IconButton("\uE72C", "Recalculate measurements");
+        recalculate.Click += async (_, _) => await GuardAsync(Inspect);
+        recalculate.VerticalAlignment = VerticalAlignment.Bottom;
+        var ruler = RustyUi.Cells((Tune(tolerance, "Maximum per-channel difference from A"), 1), (recalculate, 1));
+        ruler.ColumnDefinitions[1].Width = GridLength.Auto;
+        rulerOptions.Children.Add(ruler);
         edgeOptions.Children.Add(Tune(radius, "Search this many pixels on either side of A"));
         edgeOptions.Children.Add(Tune(jump, "Minimum change in a red, green or blue channel"));
-        edgeOptions.Children.Add(Strip(direction, ActionButton("Trace", Inspect)));
-        var panel = new StackPanel
+        var trace = ActionButton("Trace", Inspect);
+        trace.VerticalAlignment = VerticalAlignment.Bottom;
+        edgeOptions.Children.Add(RustyUi.Cells((direction, 1.6), (trace, 1)));
+        var settings = new StackPanel
         {
-            Spacing = 10, Children =
+            Spacing = 8, Children =
             {
-                Strip(loupe, hover), Strip(next, Click("Reset pins", Reset)),
-                Strip(x, y), Strip(dpi, ActionButton("Set pin", SetPin)),
-                Note("Click twice or drag A → B. Right-drag to pan. Use the wheel to zoom."), rulerOptions, edgeOptions, analysis
+                RustyUi.Inset(sample), RustyUi.Cells((x, 1), (y, 1), (dpi, 1.1)),
+                RustyUi.Toolbar(next, set, reset), rulerOptions, edgeOptions
             }
         };
-        var card = Card(new ScrollViewer { Content = panel });
+        inspector.Content = RustyUi.Pair(settings, analysis, 614);
+        inspector.Padding = new(0, 0, 6, 0);
+        var card = Card(inspector);
         card.Padding = new(14);
         Grid.SetColumn(card, 1);
         workspace.Children.Add(card);
+        workspace.SizeChanged += (_, e) =>
+        {
+            bool below = e.NewSize.Width < 704;
+            workspace.ColumnDefinitions[1].Width = new GridLength(below ? 0 : Math.Clamp(e.NewSize.Width * .38, 336, 428));
+            workspace.RowDefinitions[1].Height = below ? new GridLength(.8, GridUnitType.Star) : new GridLength(0);
+            workspace.ColumnSpacing = below ? 0 : 12;
+            workspace.RowSpacing = below ? 12 : 0;
+            Grid.SetColumn(card, below ? 0 : 1);
+            Grid.SetRow(card, below ? 1 : 0);
+        };
         foreach (var setting in new[] { dpi, radius, jump, tolerance })
             setting.ValueChanged += async (_, e) =>
             {
@@ -185,8 +225,9 @@ public sealed partial class MainWindow
             tool = index;
             Display();
             Overlay();
+            if (inspector.IsLoaded) inspector.ChangeView(null, 0, null, true);
             return Task.CompletedTask;
-        }, Strip(ActionButton("Open image", OpenImage, true), ActionButton("Paste image", () => Load(new { op = "paste" })),
+        }, RustyUi.Toolbar(ActionButton("Open image", OpenImage, true), ActionButton("Paste image", () => Load(new { op = "paste" })),
             ActionButton("Capture…", CaptureMonitor), ActionButton("Clear", () => Load(new { op = "clear" }, true))));
     }
 
@@ -220,6 +261,7 @@ public sealed partial class MainWindow
             hover.Text = "Hover over a pixel";
             if (source == null)
             {
+                zoom.Text = "—";
                 summary.Text = "Image cleared • Open or paste another picture.";
                 return;
             }
@@ -432,7 +474,9 @@ public sealed partial class MainWindow
                             Draw(loupe, new Rectangle { Width = 12, Height = 12, Fill = Brush(c) }, i % 7 * 12, i / 7 * 12);
                     Draw(loupe, new Rectangle { Width = 14, Height = 14, Stroke = new SolidColorBrush(Colors.Black), StrokeThickness = 3 }, 35, 35);
                     Draw(loupe, new Rectangle { Width = 12, Height = 12, Stroke = new SolidColorBrush(Colors.White), StrokeThickness = 1 }, 36, 36);
-                    hover.Text = $"{sample.Hex}\nX {pin[0]}   Y {pin[1]} px\n{pin[0] * 96 / dpi.Value:0.##}, {pin[1] * 96 / dpi.Value:0.##} DIP";
+                    double sourceDpi = Math.Round(dpi.Value);
+                    hover.Text = $"{sample.Hex}\nX {pin[0]}   Y {pin[1]} px" + (double.IsFinite(sourceDpi)
+                        ? $"\n{pin[0] * 96 / sourceDpi:0.##}, {pin[1] * 96 / sourceDpi:0.##} DIP" : "");
                 }
             });
         }
@@ -521,12 +565,14 @@ public sealed partial class MainWindow
             while (LastPin != null && source != null && !loading)
             {
                 int revision = readRevision;
+                int sourceDpi = Read(dpi);
                 var reply = await CallAsync(new
                 {
-                    op = "inspect", a = a ?? b, b = a == null ? null : b, dpi = Read(dpi), tolerance = Read(tolerance),
+                    op = "inspect", a = a ?? b, b = a == null ? null : b, dpi = sourceDpi, tolerance = Read(tolerance),
                     axis = (string)direction.SelectedItem, radius = Read(radius), threshold = Read(jump)
                 });
                 if (revision != readRevision) continue;
+                inspectedDpi = sourceDpi;
                 result = reply.Deserialize<Results>(options);
                 Display();
                 Overlay();
@@ -546,6 +592,134 @@ public sealed partial class MainWindow
 
     private Button CopyButton(string label, string value) => ActionButton(label, () => { Copy(value); return Task.CompletedTask; });
 
+    private void ShowSample(string label, Sample pin, List<string> report)
+    {
+        report.Add($"{label}: {pin.Hex} • {pin.Rgb} • {pin.Coordinates}");
+        if (tool != 0)
+        {
+            analysis.Children.Add(Hint($"{label}   {pin.Coordinates}"));
+            return;
+        }
+        var hex = CopyButton(pin.Hex, pin.Hex);
+        var rgb = CopyButton("RGB", pin.Rgb);
+        AutomationProperties.SetName(hex, $"Copy {label} hex: {pin.Hex}");
+        AutomationProperties.SetName(rgb, $"Copy {label} RGB: {pin.Rgb}");
+        ToolTipService.SetToolTip(hex, $"Copy {pin.Hex}");
+        ToolTipService.SetToolTip(rgb, $"Copy {pin.Rgb}");
+        var chip = new Border { Width = 28, Height = 28, CornerRadius = new(5), Background = Brush(pin.Color) };
+        analysis.Children.Add(new StackPanel
+        {
+            Spacing = 4, Children = { RustyUi.Toolbar(Label(label), chip, hex, rgb), Hint(pin.Coordinates) }
+        });
+    }
+
+    private static Grid CheckRow(string name, string limit, string verdict, bool header = false) =>
+        RustyUi.Cells((header ? Hint(name) : Note(name), 2.4), (RustyUi.Cell(limit, true, header), 1),
+            (RustyUi.Cell(verdict, muted: header), .95));
+
+    private void ShowContrast(Results data, Sample background, Check[] checks, List<string> report)
+    {
+        string ratio = $"{data.Ratio:F3}:1";
+        var sample = new Border
+        {
+            Background = Brush(background.Color), Padding = new(8), CornerRadius = new(8),
+            Child = new TextBlock
+            {
+                Text = "Aa", FontSize = 22, Foreground = Brush(data.A.Color), TextAlignment = TextAlignment.Center
+            }
+        };
+        analysis.Children.Add(RustyUi.Cells((sample, 1), (new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center, Children = { Heading(ratio), Caption("WCAG 2.2") }
+        }, 1.2)));
+        report.Add($"{ratio}   ·   WCAG 2.2");
+        var table = new StackPanel { Spacing = 7, Children = { CheckRow("Criterion", "Min.", "Result", true) } };
+        foreach (var check in checks)
+        {
+            string limit = $"{check.Threshold}:1", verdict = check.Passed ? "Pass" : "Fail";
+            table.Children.Add(CheckRow(check.Label, limit, verdict));
+            report.Add($"{check.Label}   {limit} • {verdict}");
+        }
+        analysis.Children.Add(RustyUi.Inset(table));
+        analysis.Children.Add(Hint("Thresholds use the unrounded ratio. Large text: 18 pt regular or 14 pt bold."));
+    }
+
+    private static Grid ReadingRow(string name, string pixels, string dips, bool header = false) =>
+        RustyUi.Cells((header ? Hint(name) : Note(name), 1.2), (RustyUi.Cell(pixels, true, header), 1),
+            (RustyUi.Cell(dips, true, header), 1));
+
+    private void ShowMeasurements(Results data, List<string> report)
+    {
+        Grid Span(string label, int pixels) => ReadingRow(label, pixels.ToString(), $"{pixels * 96d / inspectedDpi:F2}");
+        report.Add(data.Solid);
+        var table = new StackPanel
+        {
+            Spacing = 7,
+            Children =
+            {
+                ReadingRow("Solid at A", "px", "DIP", true),
+                Span("Width", data.Span[2] - data.Span[0]),
+                Span("Height", data.Span[3] - data.Span[1])
+            }
+        };
+        analysis.Children.Add(RustyUi.Inset(table));
+        if (data.Measure == null) return;
+        var distances = new StackPanel { Spacing = 7, Children = { ReadingRow("A to B", "px", "DIP", true) } };
+        foreach (var metric in data.Measure)
+        {
+            distances.Children.Add(ReadingRow(metric.Label, $"{metric.Pixels:0.##}", $"{metric.Dips:0.##}"));
+            report.Add($"{metric.Label}   {metric.Pixels:0.##} px   ·   {metric.Dips:0.##} DIP");
+        }
+        analysis.Children.Add(RustyUi.Inset(distances));
+        analysis.Children.Add(Hint("Length joins pixel centers. Gaps exclude both endpoint pixels on each axis."));
+    }
+
+    private static Grid ShiftRow(string range, string position, string offset, bool header = false) =>
+        RustyUi.Cells((RustyUi.Cell(range, true, header), 1.7), (RustyUi.Cell(position, true, header), 1),
+            (RustyUi.Cell(offset, true, header), 1));
+
+    private void ShowEdge(Trace trace, List<string> report)
+    {
+        var entries = analysis.Children;
+        entries.Add(RustyUi.Inset(Note(trace.Summary)));
+        report.Add(trace.Summary);
+        if (trace.Reference is not int reference) return;
+        if (trace.Hits < 2) entries.Add(Hint("Only one line detected. Try a longer edge."));
+        else if (trace.Shifted == 0) entries.Add(Hint("All detected boundaries line up."));
+        entries.Add(Hint("Blue: reference • Green: aligned • Amber: shifted."));
+        int shown = 0;
+        foreach (var run in trace.Runs)
+        {
+            int offset = run[2] - reference;
+            string range = $"{run[0]}–{run[1] - 1}", delta = $"{offset:+0;-0;0} px";
+            string label = $"{trace.Along} {range}   {trace.Across} {run[2]}   ({delta})";
+            report.Add(label);
+            if (offset == 0 || shown++ >= 40) continue;
+            if (shown == 1)
+            {
+                entries.Add(Hint("Choose a shift to magnify it."));
+                var header = ShiftRow($"{trace.Along} range", trace.Across, "Shift", true);
+                header.Margin = new(9, 0, 9, 0);
+                entries.Add(header);
+            }
+            var shift = Click(label, () =>
+            {
+                scale = 24 / Root.XamlRoot.RasterizationScale;
+                fitting = false;
+                ox = Center.X - (trace.Vertical ? run[2] : run[0]) * scale;
+                oy = Center.Y - (trace.Vertical ? run[0] : run[2]) * scale;
+                RefreshFrame();
+            });
+            shift.Content = ShiftRow(range, run[2].ToString(), delta);
+            shift.HorizontalAlignment = shift.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            shift.Padding = new(8, 4, 8, 4);
+            AutomationProperties.SetName(shift, $"Magnify {label}");
+            ToolTipService.SetToolTip(shift, label);
+            entries.Add(shift);
+        }
+        if (shown > 40) entries.Add(Hint("First 40 shifts shown; the report includes every run."));
+    }
+
     private void Display()
     {
         var entries = analysis.Children;
@@ -554,90 +728,25 @@ public sealed partial class MainWindow
         edgeOptions.Visibility = ShowIf(tool == 2);
         if (result is not Results data)
         {
+            entries.Add(Heading(tool switch { 0 => "Compare two colors", 1 => "Measure a span", _ => "Trace a boundary" }));
             entries.Add(Note(tool switch
             {
                 0 => "Pick solid text at A and background at B. Avoid antialiased edges.",
                 1 => "Place A inside a gutter for solid spans. Drag to measure the distance between two pixels.",
                 _ => "Start A on the first pixel after a boundary and drag along the edge to B."
             }));
+            entries.Add(Hint("Click twice or drag A → B. Right-drag to pan. Use the wheel to zoom and arrow keys to nudge the last pin."));
             return;
         }
         var report = new List<string>();
-        void SampleRow(string label, Sample pin)
-        {
-            report.Add($"{label}: {pin.Hex} • {pin.Rgb} • {pin.Coordinates}");
-            if (tool == 0)
-                entries.Add(Strip(Label(label), new Border { Width = 28, Height = 28, CornerRadius = new(5), Background = Brush(pin.Color) },
-                    CopyButton(pin.Hex, pin.Hex), CopyButton("RGB", pin.Rgb)));
-            entries.Add(Note($"{label}   {pin.Coordinates}"));
-        }
-        SampleRow(a == null ? "B" : "A", data.A);
-        if (data.B != null) SampleRow("B", data.B);
-        if (tool == 0 && data.B != null && data.Checks != null)
-        {
-            entries.Add(new Border
-            {
-                Background = Brush(data.B.Color), Padding = new(10), CornerRadius = new(8),
-                Child = new TextBlock { Text = "Aa   Sample", FontSize = 24, Foreground = Brush(data.A.Color), TextAlignment = TextAlignment.Center }
-            });
-            string summary = $"{data.Ratio:F3}:1   ·   WCAG 2.2";
-            entries.Add(Heading(summary));
-            report.Add(summary);
-            foreach (var check in data.Checks)
-            {
-                string label = $"{check.Label}   {check.Threshold}:1";
-                string verdict = check.Passed ? "Pass" : "Fail";
-                entries.Add(Row(new Border(), Caption(label), Label(verdict)));
-                report.Add($"{label} • {verdict}");
-            }
-            entries.Add(Note("Thresholds use the unrounded ratio. Large text: 18 pt regular or 14 pt bold."));
-        }
-        if (tool == 1 && a != null)
-        {
-            entries.Add(Label("Solid span at A"));
-            report.Add(data.Solid);
-            entries.Add(Note(data.Solid));
-            if (data.Measure != null)
-            {
-                entries.Add(Label("Distance & gaps"));
-                foreach (var metric in data.Measure)
-                {
-                    string text = $"{metric.Label}   {metric.Pixels:0.##} px   ·   {metric.Dips:0.##} DIP";
-                    entries.Add(Note(text));
-                    report.Add(text);
-                }
-                entries.Add(Note("Length joins pixel centers. Gaps exclude both endpoint pixels on each axis."));
-            }
-        }
-        if (tool == 2 && data.Edge is Trace trace)
-        {
-            entries.Add(Note(trace.Summary));
-            report.Add(trace.Summary);
-            if (trace.Reference == null) return;
-            if (trace.Hits < 2) entries.Add(Note("Only one line detected. Try a longer edge."));
-            else if (trace.Shifted == 0) entries.Add(Note("All detected boundaries line up."));
-            entries.Add(Note("Blue: reference • Green: aligned • Amber: shifted. Select a shift to magnify it."));
-            int shown = 0;
-            foreach (var run in trace.Runs)
-            {
-                int offset = run[2] - trace.Reference.GetValueOrDefault();
-                string label = $"{trace.Along} {run[0]}–{run[1] - 1}   {trace.Across} {run[2]}   ({offset:+0;-0;0} px)";
-                report.Add(label);
-                if (offset == 0 || shown++ >= 40) continue;
-                entries.Add(Click(label, () =>
-                {
-                    scale = 24 / Root.XamlRoot.RasterizationScale;
-                    fitting = false;
-                    ox = Center.X - (trace.Vertical ? run[2] : run[0]) * scale;
-                    oy = Center.Y - (trace.Vertical ? run[0] : run[2]) * scale;
-                    RefreshFrame();
-                }));
-            }
-            if (shown > 40) entries.Add(Note("First 40 shifts shown; the report includes every run."));
-        }
+        ShowSample(a == null ? "B" : "A", data.A, report);
+        if (data.B != null) ShowSample("B", data.B, report);
+        if (tool == 0 && data.B != null && data.Checks != null) ShowContrast(data, data.B, data.Checks, report);
+        if (tool == 1 && a != null) ShowMeasurements(data, report);
+        if (tool == 2 && data.Edge != null) ShowEdge(data.Edge, report);
         if (data.B == null) entries.Add(Note(a == null ? "Choose a pixel for A." : "Choose a second pixel for B."));
         if (tool == 1 && a != null || data.B != null)
-            entries.Add(CopyButton(tool switch { 0 => "Copy contrast report", 1 => "Copy measurements", _ => "Copy edge report" },
+            entries.Insert(0, CopyButton(tool switch { 0 => "Copy contrast report", 1 => "Copy measurements", _ => "Copy edge report" },
                 string.Join(Environment.NewLine, report)));
     }
 }
